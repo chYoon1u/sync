@@ -1,0 +1,69 @@
+import java.nio.file.Files
+
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.1.3'
+}
+
+group = 'com.sync'
+version = '0.1.0'
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(17) }
+}
+
+repositories { mavenCentral() }
+
+// The desktop demo launcher and its PostgreSQL binaries stay out of the server JAR.
+sourceSets {
+    local {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    localImplementation.extendsFrom implementation
+    localRuntimeOnly.extendsFrom runtimeOnly
+    testImplementation.extendsFrom localImplementation
+    testRuntimeOnly.extendsFrom localRuntimeOnly
+}
+
+dependencies {
+    implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation 'org.springframework.boot:spring-boot-starter-websocket'
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-client'
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    implementation 'org.springframework.boot:spring-boot-starter-flyway'
+    runtimeOnly 'org.flywaydb:flyway-database-postgresql'
+    runtimeOnly 'org.postgresql:postgresql'
+
+    localImplementation 'io.zonky.test:embedded-postgres:2.2.3'
+    localRuntimeOnly platform('io.zonky.test.postgres:embedded-postgres-binaries-bom:17.12.0')
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'org.springframework.security:spring-security-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') { useJUnitPlatform() }
+
+tasks.register('bootLocal', JavaExec) {
+    group = 'application'
+    description = 'Start Sync on loopback with a development PostgreSQL instance and two test accounts.'
+    classpath = sourceSets.local.runtimeClasspath
+    mainClass = 'com.sync.server.LocalServer'
+}
+
+// LocalServer interprets .local/postgres relative to the process working directory.
+// A new directory per run also keeps the developer's .env.local out of the benchmark.
+tasks.register('bootPerformance', JavaExec) {
+    group = 'verification'
+    description = 'Run Sync with an isolated PostgreSQL cluster for the UI benchmark.'
+    classpath = sourceSets.local.runtimeClasspath
+    mainClass = 'com.sync.server.LocalServer'
+    environment 'SERVER_PORT', '8080'
+    environment 'SYNC_APP_URL', 'http://127.0.0.1:5173'
+    doFirst {
+        workingDir Files.createTempDirectory(temporaryDir.toPath(), 'run-').toFile()
+    }
+}

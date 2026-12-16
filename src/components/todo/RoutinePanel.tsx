@@ -39,11 +39,14 @@ export function RoutinePanel() {
 
   return (
     <section className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-900/70">
-      <p className="mb-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300">루틴 템플릿</p>
+      <p className="mb-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+        루틴 템플릿 <span className="ml-1 text-[11px] font-normal text-zinc-500 dark:text-zinc-400">개인 할 일로만 추가됩니다.</span>
+      </p>
       <form onSubmit={saveRoutine} className="space-y-2">
         <div className="flex gap-1.5">
           <input
             value={title}
+            maxLength={500}
             onChange={(event) => setTitle(event.target.value)}
             placeholder="반복할 일"
             className="accent-focus min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs focus:outline-none dark:border-zinc-600 dark:bg-zinc-800"

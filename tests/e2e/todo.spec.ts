@@ -1,37 +1,47 @@
-import { test, expect } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
-// TODO: 컴포넌트 구현 후 selector 업데이트 필요
+async function addTodo(page: Page, title: string) {
+  await page.getByPlaceholder('할 일을 입력하세요').fill(title)
+  await page.getByRole('button', { name: '투두 추가', exact: true }).click()
+  return page.getByRole('listitem').filter({ hasText: title })
+}
 
-test.describe('투두리스트 E2E', () => {
+test.describe('게스트 할 일', () => {
   test.beforeEach(async ({ page }) => {
+    await page.route('**/api/**', (route) => route.abort('connectionrefused'))
     await page.goto('/')
-    await page.evaluate(() => localStorage.clear())
+    await expect(page.getByRole('button', { name: '로그인', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Todo', exact: true }).click()
   })
 
-  test.fixme('투두 추가 → 목록에 표시', async ({ page }) => {
-    await page.getByPlaceholder('할 일을 입력하세요').fill('E2E 테스트 할 일')
-    await page.getByRole('button', { name: '추가' }).click()
-    await expect(page.getByText('E2E 테스트 할 일')).toBeVisible()
+  test('할 일을 추가하면 목록에 표시되고 입력란이 비워진다', async ({ page }) => {
+    const row = await addTodo(page, '과제 제출')
+    await expect(row).toBeVisible()
+    await expect(page.getByPlaceholder('할 일을 입력하세요')).toHaveValue('')
   })
 
-  test.fixme('투두 완료 체크 → 스타일 변경', async ({ page }) => {
-    await page.getByPlaceholder('할 일을 입력하세요').fill('완료 테스트')
-    await page.getByRole('button', { name: '추가' }).click()
-    await page.getByRole('checkbox').first().check()
-    await expect(page.getByRole('checkbox').first()).toBeChecked()
+  test('완료 표시와 취소에 따라 제목의 취소선이 바뀐다', async ({ page }) => {
+    const row = await addTodo(page, '자료 조사')
+    const title = row.getByText('자료 조사', { exact: true })
+    await row.getByRole('button', { name: '완료로 표시' }).click()
+    await expect(title).toHaveCSS('text-decoration-line', 'line-through')
+    await row.getByRole('button', { name: '완료 취소' }).click()
+    await expect(title).toHaveCSS('text-decoration-line', 'none')
   })
 
-  test.fixme('투두 삭제 → 목록에서 제거', async ({ page }) => {
-    await page.getByPlaceholder('할 일을 입력하세요').fill('삭제 테스트')
-    await page.getByRole('button', { name: '추가' }).click()
-    await page.getByRole('button', { name: '삭제' }).first().click()
-    await expect(page.getByText('삭제 테스트')).not.toBeVisible()
+  test('선택한 할 일만 삭제한다', async ({ page }) => {
+    const keep = await addTodo(page, '보고서 작성')
+    const remove = await addTodo(page, '초안 작성')
+    await remove.hover()
+    await remove.getByRole('button', { name: '삭제', exact: true }).click()
+    await expect(remove).toHaveCount(0)
+    await expect(keep).toBeVisible()
   })
 
-  test.fixme('새로고침 후 데이터 유지 (localStorage persist)', async ({ page }) => {
-    await page.getByPlaceholder('할 일을 입력하세요').fill('영속성 테스트')
-    await page.getByRole('button', { name: '추가' }).click()
+  test('새로고침 후에도 할 일과 완료 상태가 유지된다', async ({ page }) => {
+    const row = await addTodo(page, '발표 연습')
+    await row.getByRole('button', { name: '완료로 표시' }).click()
     await page.reload()
-    await expect(page.getByText('영속성 테스트')).toBeVisible()
+    await expect(row.getByRole('button', { name: '완료 취소' })).toBeVisible()
   })
 })

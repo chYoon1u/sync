@@ -1,33 +1,28 @@
 import { useEffect } from 'react'
 import { useTodoStore } from '@/store/useTodoStore'
+import { getWorkspaceSignal } from '@/store/workspace'
 import { TodoInput } from './TodoInput'
 import { TodoFilter } from './TodoFilter'
 import { TodoList } from './TodoList'
-import { localDateKey } from '@/utils/todo'
+import { TodoCalendarBadge } from './TodoCalendar'
+import { useVisibleTodos } from './useVisibleTodos'
 
 export function TodoView() {
   const {
-    todos,
     isCompact,
     isAlwaysOnTop,
     setCompact,
     setAlwaysOnTop,
     setFilter,
+    today,
   } = useTodoStore()
-  const today = localDateKey()
+  const { visible: todos, byId } = useVisibleTodos()
   const todayTodos = todos.filter((todo) => todo.dueDate === today)
-  const materializeRoutines = useTodoStore((state) => state.materializeRoutines)
   const isElectron = Boolean(window.electronAPI)
 
   useEffect(() => {
     if (isCompact) setFilter('today')
   }, [isCompact, setFilter])
-
-  useEffect(() => {
-    materializeRoutines()
-    const timer = window.setInterval(() => materializeRoutines(), 60_000)
-    return () => window.clearInterval(timer)
-  }, [materializeRoutines])
 
   useEffect(() => {
     if (!window.electronAPI) return
@@ -41,7 +36,9 @@ export function TodoView() {
 
   const changeAlwaysOnTop = async () => {
     if (!window.electronAPI) return
+    const workspace = getWorkspaceSignal()
     const actual = await window.electronAPI.setAlwaysOnTop(!isAlwaysOnTop)
+    if (workspace.aborted) return
     setAlwaysOnTop(actual)
   }
 
@@ -74,12 +71,16 @@ export function TodoView() {
                 <li key={todo.id} className="flex min-w-0 items-start gap-2 border-b border-zinc-200 py-2.5 last:border-0 dark:border-zinc-700">
                   <button
                     onClick={() => useTodoStore.getState().toggleTodo(todo.id)}
+                    disabled={!!todo.calendarId && byId.get(todo.calendarId)?.role === 'VIEWER'}
                     aria-label={todo.completed ? '완료 취소' : '완료로 표시'}
-                    className={`mt-0.5 h-4 w-4 shrink-0 rounded border ${todo.completed ? 'accent-bg accent-border' : 'border-zinc-300 dark:border-zinc-500'}`}
+                    className={`mt-0.5 h-4 w-4 shrink-0 rounded border disabled:cursor-not-allowed disabled:opacity-60 ${todo.completed ? 'accent-bg accent-border' : 'border-zinc-300 dark:border-zinc-500'}`}
                   />
-                  <p className={`min-w-0 flex-1 break-words text-sm leading-relaxed ${todo.completed ? 'text-zinc-400 line-through' : 'text-zinc-700 dark:text-zinc-200'}`}>
-                    {todo.title}
-                  </p>
+                  <div className="min-w-0 flex-1">
+                    <p className={`break-words text-sm leading-relaxed ${todo.completed ? 'text-zinc-400 line-through' : 'text-zinc-700 dark:text-zinc-200'}`}>
+                      {todo.title}
+                    </p>
+                    {todo.calendarId && <TodoCalendarBadge calendar={byId.get(todo.calendarId)} />}
+                  </div>
                   {todo.dueTime && (
                     <time className="shrink-0 text-[11px] font-semibold tabular-nums text-zinc-500 dark:text-zinc-400">
                       {todo.dueTime}

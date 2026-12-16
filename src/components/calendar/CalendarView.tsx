@@ -1,29 +1,31 @@
 import { useState } from 'react'
 import { useCalendarStore } from '@/store/useCalendarStore'
+import { SharingPanel } from '@/components/sharing/SharingPanel'
+import { toDateString } from '@/utils/date'
 import { CalendarHeader } from './CalendarHeader'
 import { CalendarGrid } from './CalendarGrid'
 import { DayDetail } from './DayDetail'
 
+function monthOf(dateStr: string) {
+  const date = new Date(`${dateStr}T00:00:00`)
+  return { year: date.getFullYear(), month: date.getMonth() }
+}
+
 export function CalendarView() {
   const { selectedDate, setSelectedDate, isCollapsed, setCollapsed } = useCalendarStore()
   const [isDetailOpen, setDetailOpen] = useState(false)
-  const [viewDate, setViewDate] = useState(() => {
-    const date = new Date(`${selectedDate}T00:00:00`)
-    return { year: date.getFullYear(), month: date.getMonth() }
-  })
+  const [isSharingOpen, setSharingOpen] = useState(false)
+  const [viewDate, setViewDate] = useState(() => monthOf(selectedDate))
 
-  const goPrev = () =>
-    setViewDate(({ year, month }) =>
-      month === 0 ? { year: year - 1, month: 11 } : { year, month: month - 1 }
-    )
-
-  const goNext = () =>
-    setViewDate(({ year, month }) =>
-      month === 11 ? { year: year + 1, month: 0 } : { year, month: month + 1 }
-    )
+  const moveMonth = (delta: number) => {
+    setDetailOpen(false)
+    const target = new Date(viewDate.year, viewDate.month + delta, 1)
+    setViewDate({ year: target.getFullYear(), month: target.getMonth() })
+  }
 
   const handleSelectDate = (date: string) => {
     setSelectedDate(date)
+    setViewDate(monthOf(date))
     setDetailOpen(true)
   }
 
@@ -48,31 +50,35 @@ export function CalendarView() {
       <CalendarHeader
         year={viewDate.year}
         month={viewDate.month}
-        onPrev={goPrev}
-        onNext={goNext}
+        onPrev={() => moveMonth(-1)}
+        onNext={() => moveMonth(1)}
+        onToday={() => handleSelectDate(toDateString(new Date()))}
+        onShare={() => setSharingOpen(true)}
         onCollapse={() => setCollapsed(true)}
       />
-      <CalendarGrid
-        year={viewDate.year}
-        month={viewDate.month}
-        selectedDate={selectedDate}
-        onSelectDate={handleSelectDate}
-      />
-
-      {isDetailOpen && (
-        <div className="absolute bottom-3 right-3 z-30 flex h-[360px] w-[310px] flex-col rounded-2xl border border-zinc-200 bg-white p-4 text-left shadow-2xl dark:border-zinc-700 dark:bg-zinc-800">
-          <button
-            onClick={() => setDetailOpen(false)}
-            className="absolute right-3 top-3 rounded-lg p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-700"
-            aria-label="날짜 상세 닫기"
+      <div className="flex min-h-0 flex-1 gap-4">
+        <CalendarGrid
+          year={viewDate.year}
+          month={viewDate.month}
+          selectedDate={selectedDate}
+          onSelectDate={handleSelectDate}
+        />
+        {isDetailOpen && (
+          <div
+            key={selectedDate}
+            role="dialog"
+            aria-label="날짜 상세"
+            className="w-[330px] shrink-0 border-l border-zinc-200 pl-4 text-left dark:border-zinc-700"
           >
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" d="M6 6l12 12M18 6 6 18" />
-            </svg>
-          </button>
-          <DayDetail selectedDate={selectedDate} />
-        </div>
-      )}
+            <DayDetail
+              selectedDate={selectedDate}
+              onSelectDate={handleSelectDate}
+              onClose={() => setDetailOpen(false)}
+            />
+          </div>
+        )}
+      </div>
+      {isSharingOpen && <SharingPanel onClose={() => setSharingOpen(false)} />}
     </div>
   )
 }

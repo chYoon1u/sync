@@ -1,185 +1,184 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useDebounce } from '@/hooks/useDebounce'
-import { searchTracks } from '@/services/spotify'
-import { useAuthStore } from '@/store/useAuthStore'
+import { useState } from 'react'
+import {
+  createYouTubeTrack,
+  createYouTubeTrackFromSearchResult,
+  searchYouTubeVideos,
+  type YouTubeSearchResult,
+} from '@/services/youtube'
 import { usePlayerStore } from '@/store/usePlayerStore'
-import { spotifyTrackToPlaylistTrack } from '@/types/player'
-import type { SpotifyTrack } from '@/types/spotify'
-
-function msToTime(ms: number): string {
-  const seconds = Math.floor(ms / 1000)
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-}
 
 interface SearchPanelProps {
   onTrackAdded?: () => void
 }
 
-const SEARCH_DEBOUNCE_MS = 300
-
 export function SearchPanel({ onTrackAdded }: SearchPanelProps) {
-  const { getValidToken } = useAuthStore()
-  const { addTrack, playAt, playlist } = usePlayerStore()
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<SpotifyTrack[]>([])
-  const [isLoading, setIsLoading] = useState(false)
+  const [results, setResults] = useState<YouTubeSearchResult[]>([])
+  const [isSearching, setSearching] = useState(false)
+  const [url, setUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const abortRef = useRef<AbortController | null>(null)
-  const lastRequestedQueryRef = useRef('')
-  const debouncedQuery = useDebounce(query, SEARCH_DEBOUNCE_MS)
+  const { addTrack, playAt, playlist } = usePlayerStore()
 
-  const runSearch = useCallback(async (searchQuery: string) => {
-    lastRequestedQueryRef.current = searchQuery
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-    setIsLoading(true)
-    setError(null)
+  const addTrackToPlaylist = (
+    track: ReturnType<typeof createYouTubeTrackFromSearchResult>,
+    playNow: boolean
+  ) => {
+    addTrack(track)
+    const index = usePlayerStore.getState().playlist.findIndex(
+      (item) => item.youtubeId === track.youtubeId
+    )
+    if (playNow && index !== -1) playAt(index)
+    onTrackAdded?.()
+  }
 
-    const metricLabel = `[Spotify Search][${SEARCH_DEBOUNCE_MS}ms]`
-    const startedAt = performance.now()
-    console.count(`${metricLabel} API calls`)
-
-    try {
-      const token = await getValidToken()
-      if (!token) throw new Error('로그인이 필요합니다.')
-      const tracks = await searchTracks(searchQuery, token, controller.signal)
-
-      if (!controller.signal.aborted) {
-        setResults(tracks)
-        console.info(
-          `${metricLabel} "${searchQuery}" response: ${(performance.now() - startedAt).toFixed(1)}ms`
-        )
-      }
-    } catch (searchError) {
-      if (searchError instanceof Error && searchError.name !== 'AbortError') {
-        setError(searchError.message)
-      }
-    } finally {
-      if (abortRef.current === controller) {
-        setIsLoading(false)
-      }
-    }
-  }, [getValidToken])
-
-  useEffect(() => {
-    const searchQuery = debouncedQuery.trim()
-
-    if (!searchQuery) {
-      abortRef.current?.abort()
-      lastRequestedQueryRef.current = ''
+  const search = async () => {
+    const keyword = query.trim()
+    if (!keyword) {
+      setError('검색어를 입력해 주세요.')
       return
     }
 
-    if (searchQuery !== lastRequestedQueryRef.current) {
-      void runSearch(searchQuery)
+    setSearching(true)
+    setError(null)
+    try {
+      const nextResults = await searchYouTubeVideos(keyword)
+      setResults(nextResults)
+      if (nextResults.length === 0) setError('검색 결과가 없습니다.')
+    } catch (searchError) {
+      setError(searchError instanceof Error ? searchError.message : 'YouTube 검색에 실패했습니다.')
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  const addUrl = (playNow: boolean) => {
+    const track = createYouTubeTrack(url)
+    if (!track) {
+      setError('올바른 YouTube 영상 URL을 입력해 주세요.')
+      return
     }
 
-    return () => abortRef.current?.abort()
-  }, [debouncedQuery, runSearch])
-
-  const handleAdd = (track: SpotifyTrack) => {
-    addTrack(spotifyTrackToPlaylistTrack(track))
-    onTrackAdded?.()
+    addTrackToPlaylist(track, playNow)
+    setError(null)
+    setUrl('')
   }
-
-  const handlePlayNow = (track: SpotifyTrack) => {
-    addTrack(spotifyTrackToPlaylistTrack(track))
-    const index = usePlayerStore.getState().playlist.findIndex(
-      (playlistTrack) => playlistTrack.spotifyId === track.id
-    )
-    if (index !== -1) void playAt(index)
-    onTrackAdded?.()
-  }
-
-  const isInPlaylist = (trackId: string) =>
-    playlist.some((track) => track.spotifyId === trackId)
 
   return (
-    <div className="flex h-full flex-col gap-3">
-      <div className="flex gap-2">
-        <input
-          type="text"
-          value={query}
-          onChange={(event) => {
-            const nextQuery = event.target.value
-            setQuery(nextQuery)
-
-            if (!nextQuery.trim()) {
-              abortRef.current?.abort()
-              lastRequestedQueryRef.current = ''
-              setResults([])
-              setIsLoading(false)
+    <div className="flex h-full flex-col gap-4">
+      <form
+        className="flex gap-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void search()
+        }}
+      >
+        <label className="min-w-0 flex-1 space-y-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300">
+          YouTube 검색
+          <input
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value)
               setError(null)
-            }
+            }}
+            placeholder="곡명, 아티스트, 영상 제목 검색"
+            className="accent-focus w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-800 outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+            autoFocus
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={isSearching}
+          className="accent-bg accent-bg-hover mt-5 rounded-xl px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {isSearching ? '검색 중' : '검색'}
+        </button>
+      </form>
+
+      {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+
+      <div className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-zinc-100 dark:border-zinc-700">
+        {results.length === 0 ? (
+          <div className="flex h-full items-center justify-center px-6 text-center text-xs leading-5 text-zinc-400">
+            YouTube Data API 키가 설정되어 있으면 앱 내부에서 검색 결과를 불러옵니다.
+            <br />
+            아래 URL 입력은 검색 없이 바로 추가할 때 사용합니다.
+          </div>
+        ) : (
+          <ul className="divide-y divide-zinc-100 dark:divide-zinc-700">
+            {results.map((result) => {
+              const isAdded = playlist.some((track) => track.youtubeId === result.youtubeId)
+              return (
+                <li key={result.youtubeId} className="flex gap-3 p-3">
+                  <img
+                    src={result.thumbnail}
+                    alt=""
+                    className="h-16 w-24 rounded-lg object-cover"
+                    loading="lazy"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="line-clamp-2 text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+                      {result.title}
+                    </p>
+                    <p className="mt-1 truncate text-xs text-zinc-400">{result.artist}</p>
+                  </div>
+                  <div className="flex shrink-0 flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addTrackToPlaylist(createYouTubeTrackFromSearchResult(result), false)
+                      }
+                      disabled={isAdded}
+                      className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600"
+                    >
+                      {isAdded ? '추가됨' : '추가'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addTrackToPlaylist(createYouTubeTrackFromSearchResult(result), true)
+                      }
+                      className="accent-bg accent-bg-hover rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
+                    >
+                      바로 재생
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div className="flex gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-700">
+        <input
+          type="url"
+          value={url}
+          onChange={(event) => {
+            setUrl(event.target.value)
+            setError(null)
           }}
-          placeholder="노래 제목 또는 아티스트 검색"
-          className="accent-focus flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-800 placeholder-zinc-400 transition focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+          placeholder="YouTube URL 직접 추가"
+          className="accent-focus min-w-0 flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm outline-none dark:border-zinc-600 dark:bg-zinc-900"
         />
-        {isLoading && (
-          <div className="flex items-center px-2 text-zinc-400" aria-label="검색 중">
-            <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
-            </svg>
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={() => addUrl(false)}
+          className="rounded-xl border border-zinc-200 px-4 py-2.5 text-sm font-medium dark:border-zinc-600"
+        >
+          추가
+        </button>
+        <button
+          type="button"
+          onClick={() => addUrl(true)}
+          className="accent-bg accent-bg-hover rounded-xl px-4 py-2.5 text-sm font-semibold text-white"
+        >
+          바로 재생
+        </button>
       </div>
 
-      {error && <p className="text-xs text-red-500 dark:text-red-400">{error}</p>}
-
-      <div className="scrollbar-hidden min-h-0 flex-1 space-y-1 overflow-y-auto">
-        {results.map((track) => (
-          <div
-            key={track.id}
-            className="group flex items-center gap-3 rounded-xl p-2.5 transition hover:bg-zinc-50 dark:hover:bg-zinc-700/50"
-          >
-            <img
-              src={track.album.images[2]?.url ?? track.album.images[0]?.url}
-              alt={track.album.name}
-              className="h-10 w-10 shrink-0 rounded-lg bg-zinc-200 object-cover dark:bg-zinc-700"
-            />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-zinc-800 dark:text-zinc-100">{track.name}</p>
-              <p className="truncate text-xs text-zinc-400 dark:text-zinc-500">
-                {track.artists.map((artist) => artist.name).join(', ')} · {track.album.name}
-              </p>
-            </div>
-            <span className="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">
-              {msToTime(track.duration_ms)}
-            </span>
-            <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-              <button
-                onClick={() => handlePlayNow(track)}
-                className="accent-bg accent-bg-hover rounded-lg p-1.5 text-white transition"
-                aria-label="바로 재생"
-                title="바로 재생"
-              >
-                <svg className="h-3.5 w-3.5" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
-              </button>
-              <button
-                onClick={() => handleAdd(track)}
-                disabled={isInPlaylist(track.id)}
-                className="rounded-lg bg-zinc-100 p-1.5 text-zinc-600 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-600"
-                aria-label="현재 재생 목록에 추가"
-                title={isInPlaylist(track.id) ? '이미 추가됨' : '현재 재생 목록에 추가'}
-              >
-                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-                </svg>
-              </button>
-            </div>
-          </div>
-        ))}
-
-        {results.length === 0 && !isLoading && query && (
-          <div className="flex flex-col items-center justify-center py-10 text-zinc-300 dark:text-zinc-600">
-            <p className="text-sm">검색 결과가 없습니다.</p>
-          </div>
-        )}
-      </div>
+      {playlist.length > 0 && (
+        <p className="text-right text-[10px] text-zinc-400">현재 재생 목록 {playlist.length}곡</p>
+      )}
     </div>
   )
 }

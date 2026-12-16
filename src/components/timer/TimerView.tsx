@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
+import { TimerNotifier } from '@/services/TimerNotifier'
 import { useTimerStore } from '@/store/useTimerStore'
-import { localDateKey } from '@/utils/todo'
 
 function formatClock(seconds: number): string {
   const safe = Math.max(0, seconds)
@@ -12,30 +12,16 @@ function formatClock(seconds: number): string {
     : `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
 
-async function requestNotificationPermission() {
-  if ('Notification' in window && Notification.permission === 'default') {
-    await Notification.requestPermission()
-  }
-}
-
-function notifyTimer(message: string) {
-  if ('Notification' in window && Notification.permission === 'granted') {
-    new Notification('Sync 타이머', { body: message, icon: '/Timer.svg' })
-  }
-}
-
 export function TimerView() {
   const {
     routines,
     status,
     label,
     remainingSeconds,
-    completionSerial,
     start,
     pause,
     resume,
     reset,
-    tick,
     addRoutine,
     deleteRoutine,
     startRoutine,
@@ -46,45 +32,19 @@ export function TimerView() {
   const [stepsText, setStepsText] = useState('25, 10, 25')
   const [scheduledTime, setScheduledTime] = useState('')
   const [repeat, setRepeat] = useState(false)
-  const previousSerial = useRef(completionSerial)
 
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      tick()
-      const now = new Date()
-      const dateKey = localDateKey(now)
-      const timeKey = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-      const state = useTimerStore.getState()
-      if (state.status !== 'idle') return
-      const scheduled = state.routines.find(
-        (routine) =>
-          routine.scheduledTime === timeKey && routine.lastAutoStartDate !== dateKey
-      )
-      if (scheduled) {
-        void requestNotificationPermission()
-        state.startRoutine(scheduled.id, dateKey)
-      }
-    }, 500)
-    return () => window.clearInterval(interval)
-  }, [tick])
-
-  useEffect(() => {
-    if (completionSerial === previousSerial.current) return
-    previousSerial.current = completionSerial
-    notifyTimer(`${label} 단계가 완료되었습니다.`)
-  }, [completionSerial, label])
-
-  const startMinutes = async (value = minutes) => {
-    await requestNotificationPermission()
+  const startMinutes = (value = minutes) => {
+    if (!Number.isFinite(value) || value <= 0) return
+    void TimerNotifier.requestPermission()
     start(value * 60, `${value}분 타이머`)
   }
 
-  const startAlarm = async () => {
+  const startAlarm = () => {
     if (!alarmAt) return
     const target = new Date(alarmAt).getTime()
     const seconds = Math.ceil((target - Date.now()) / 1000)
-    if (seconds <= 0) return
-    await requestNotificationPermission()
+    if (!Number.isFinite(seconds) || seconds <= 0) return
+    void TimerNotifier.requestPermission()
     start(seconds, '알림 시계')
   }
 
@@ -98,6 +58,7 @@ export function TimerView() {
         label: `${index + 1}단계 · ${value}분`,
         durationSeconds: value * 60,
       }))
+    if (scheduledTime && routineName.trim() && steps.length) void TimerNotifier.requestPermission()
     addRoutine(routineName, steps, repeat, scheduledTime)
     setRoutineName('')
   }
@@ -135,7 +96,7 @@ export function TimerView() {
           <p className="mb-2 text-xs font-semibold">빠른 타이머</p>
           <div className="flex gap-1">
             {[10, 25, 50].map((value) => (
-              <button key={value} onClick={() => void startMinutes(value)} className="flex-1 rounded-lg bg-zinc-100 py-2 text-xs dark:bg-zinc-800">
+              <button key={value} onClick={() => startMinutes(value)} className="flex-1 rounded-lg bg-zinc-100 py-2 text-xs dark:bg-zinc-800">
                 {value}분
               </button>
             ))}
@@ -149,7 +110,7 @@ export function TimerView() {
               aria-label="타이머 분"
               className="min-w-0 flex-1 rounded-lg border border-zinc-200 px-2 text-xs dark:border-zinc-700 dark:bg-zinc-800"
             />
-            <button onClick={() => void startMinutes()} className="accent-bg rounded-lg px-3 py-2 text-xs text-white">시작</button>
+            <button onClick={() => startMinutes()} className="accent-bg rounded-lg px-3 py-2 text-xs text-white">시작</button>
           </div>
         </section>
 
@@ -161,7 +122,7 @@ export function TimerView() {
             onChange={(event) => setAlarmAt(event.target.value)}
             className="w-full rounded-lg border border-zinc-200 px-2 py-2 text-[10px] dark:border-zinc-700 dark:bg-zinc-800"
           />
-          <button onClick={() => void startAlarm()} className="accent-bg mt-2 w-full rounded-lg py-2 text-xs text-white">
+          <button onClick={startAlarm} className="accent-bg mt-2 w-full rounded-lg py-2 text-xs text-white">
             알림 설정
           </button>
         </section>
@@ -196,7 +157,7 @@ export function TimerView() {
                     {routine.scheduledTime ? ` · ${routine.scheduledTime}` : ''}
                   </p>
                 </div>
-                <button onClick={() => { void requestNotificationPermission(); startRoutine(routine.id) }} className="accent-bg rounded-lg px-3 py-1.5 text-[10px] text-white">
+                <button onClick={() => { void TimerNotifier.requestPermission(); startRoutine(routine.id) }} className="accent-bg rounded-lg px-3 py-1.5 text-[10px] text-white">
                   실행
                 </button>
                 <button onClick={() => deleteRoutine(routine.id)} className="text-[10px] text-zinc-400 hover:text-red-500">삭제</button>

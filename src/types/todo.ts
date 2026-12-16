@@ -15,6 +15,8 @@ export interface RoutineTemplate {
 
 export interface Todo {
   id: string
+  calendarId?: string
+  version?: number
   title: string
   completed: boolean
   priority: Priority

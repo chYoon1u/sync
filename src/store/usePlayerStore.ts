@@ -2,36 +2,31 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { immer } from 'zustand/middleware/immer'
 import type {
+  MediaPlayer,
+  MediaProgress,
   PlaylistTrack,
   PlayerState,
-  SavedPlaylist,
-  SpotifySDKPlayer,
   RepeatMode,
+  SavedPlaylist,
 } from '@/types/player'
-import { playTracks, setRepeatMode, setShuffleMode } from '@/services/spotify'
-import { useAuthStore } from './useAuthStore'
-import { useUIStore } from './useUIStore'
 
 interface PlayerStore {
-  // ── 퍼시스트 대상 ─────────────────────────────
   playlist: PlaylistTrack[]
   savedPlaylists: SavedPlaylist[]
   currentIndex: number
   volume: number
   repeatMode: RepeatMode
   isShuffle: boolean
-  hasPlaybackHistory: boolean
-  lastPlayedSpotifyId: string | null
 
-  // ── 런타임 전용 ───────────────────────────────
   playerState: PlayerState
-  deviceId: string | null
   progressMs: number
   durationMs: number
-  _sdkPlayer: SpotifySDKPlayer | null
+  isPlayerOpen: boolean
+  isPlayerMinimized: boolean
   pendingPlayIndex: number | null
+  shuffleHistory: string[]
+  _player: MediaPlayer | null
 
-  // ── 액션 ─────────────────────────────────────
   addTrack: (track: Omit<PlaylistTrack, 'id' | 'addedAt'>) => void
   removeTrack: (id: string) => void
   clearPlaylist: () => void
@@ -47,20 +42,85 @@ interface PlayerStore {
     toIndex: number
   ) => void
 
-  setDeviceId: (id: string) => void
-  setSDKPlayer: (player: SpotifySDKPlayer | null) => void
+  setPlayer: (player: MediaPlayer | null) => void
   setPlayerState: (state: PlayerState) => void
-  setProgress: (ms: number, duration: number) => void
+  setProgress: (
+    ms: number,
+    duration: number,
+    track?: Pick<MediaProgress, 'mediaId' | 'title' | 'artist'>
+  ) => void
+  openPlayer: () => void
+  minimizePlayer: () => void
+  closePlayer: () => void
+  playAt: (index: number, positionMs?: number) => void
+  togglePlay: () => void
+  onTrackEnded: () => void
+  playNext: () => void
+  playPrev: () => void
+  setVolume: (volume: number) => void
+  toggleRepeat: () => void
+  toggleShuffle: () => void
+  seekTo: (ms: number) => void
+}
 
-  /** 플레이리스트의 특정 인덱스 트랙 재생 */
-  playAt: (index: number, positionMs?: number) => Promise<void>
-  togglePlay: () => Promise<void>
-  playNext: () => Promise<void>
-  playPrev: () => Promise<void>
-  setVolume: (volume: number) => Promise<void>
-  toggleRepeat: () => Promise<void>
-  toggleShuffle: () => Promise<void>
-  seekTo: (ms: number) => Promise<void>
+function playbackControls(set: (patch: Partial<PlayerStore>) => void, get: () => PlayerStore) {
+  function playAt(index: number, positionMs = 0, shuffleHistory: string[] = []) {
+    const { playlist, _player } = get()
+    if (!playlist.length) return
+    const currentIndex = Math.max(0, Math.min(index, playlist.length - 1))
+    const track = playlist[currentIndex]
+    set({
+      currentIndex,
+      playerState: 'loading',
+      progressMs: positionMs,
+      durationMs: track.durationMs,
+      isPlayerOpen: true,
+      pendingPlayIndex: _player ? null : currentIndex,
+      shuffleHistory,
+    })
+    _player?.play(track.youtubeId, positionMs)
+  }
+
+  function advance(source: 'ended' | 'manual') {
+    const { playlist, currentIndex, isShuffle, repeatMode, shuffleHistory } = get()
+    if (!playlist.length) return
+    if (source === 'ended' && repeatMode === 'track') {
+      return playAt(currentIndex, 0, shuffleHistory)
+    }
+
+    const wrap = source === 'manual' || repeatMode === 'context'
+    if (isShuffle && playlist.length > 1) {
+      // 순서를 바꿔도 이미 재생한 곡은 같은 회차에서 다시 뽑지 않는다.
+      const played = new Set(shuffleHistory)
+      played.add(playlist[currentIndex].id)
+      let candidates = playlist.filter(track => !played.has(track.id))
+      if (!candidates.length && wrap) {
+        played.clear()
+        candidates = playlist.filter((_, index) => index !== currentIndex)
+      }
+      if (candidates.length) {
+        const next = candidates[Math.floor(Math.random() * candidates.length)]
+        return playAt(playlist.indexOf(next), 0, [...played])
+      }
+    } else if (currentIndex + 1 < playlist.length || wrap) {
+      return playAt((currentIndex + 1) % playlist.length)
+    }
+
+    set({ playerState: 'stopped', progressMs: 0, pendingPlayIndex: null, shuffleHistory: [] })
+  }
+
+  return {
+    playAt,
+    playNext: () => advance('manual'),
+    onTrackEnded: () => advance('ended'),
+    setPlayer: (player: MediaPlayer | null) => {
+      set({ _player: player })
+      if (!player) return
+      const { volume, pendingPlayIndex, progressMs, shuffleHistory } = get()
+      player.setVolume(volume)
+      if (pendingPlayIndex !== null) playAt(pendingPlayIndex, progressMs, shuffleHistory)
+    },
+  }
 }
 
 export const usePlayerStore = create<PlayerStore>()(
@@ -72,83 +132,93 @@ export const usePlayerStore = create<PlayerStore>()(
       volume: 70,
       repeatMode: 'off',
       isShuffle: false,
-      hasPlaybackHistory: false,
-      lastPlayedSpotifyId: null,
 
       playerState: 'stopped',
-      deviceId: null,
       progressMs: 0,
       durationMs: 0,
-      _sdkPlayer: null,
+      isPlayerOpen: false,
+      isPlayerMinimized: false,
       pendingPlayIndex: null,
+      shuffleHistory: [],
+      _player: null,
+      ...playbackControls(set, get),
 
       addTrack: (track) =>
-        set((s) => {
-          const alreadyExists = s.playlist.some((t) => t.spotifyId === track.spotifyId)
-          if (alreadyExists) return
-          s.playlist.push({ ...track, id: crypto.randomUUID(), addedAt: new Date().toISOString() })
+        set((state) => {
+          if (state.playlist.some((item) => item.youtubeId === track.youtubeId)) return
+          state.playlist.push({
+            ...track,
+            id: crypto.randomUUID(),
+            addedAt: new Date().toISOString(),
+          })
         }),
 
-      removeTrack: (id) =>
-        set((s) => {
-          const idx = s.playlist.findIndex((t) => t.id === id)
-          s.playlist = s.playlist.filter((t) => t.id !== id)
-          if (idx <= s.currentIndex && s.currentIndex > 0) s.currentIndex -= 1
-          if (s.playlist.length === 0) {
-            s.currentIndex = 0
-            s.progressMs = 0
-            s.durationMs = 0
-            s.hasPlaybackHistory = false
-            s.lastPlayedSpotifyId = null
-            s.playerState = 'stopped'
-          } else if (idx === s.currentIndex) {
-            s.lastPlayedSpotifyId = s.playlist[s.currentIndex]?.spotifyId ?? null
+      removeTrack: (id) => {
+        const { playlist, currentIndex, _player } = get()
+        const index = playlist.findIndex((track) => track.id === id)
+        if (index < 0) return
+        if (index === currentIndex) _player?.stop()
+        set((state) => {
+          state.playlist.splice(index, 1)
+          if (index < currentIndex || currentIndex >= state.playlist.length) {
+            state.currentIndex = Math.max(0, currentIndex - 1)
           }
-        }),
+          if (index === currentIndex) {
+            state.progressMs = 0
+            state.durationMs = state.playlist[state.currentIndex]?.durationMs ?? 0
+            state.playerState = 'stopped'
+            state.pendingPlayIndex = null
+            state.shuffleHistory = []
+          } else if (state.pendingPlayIndex !== null) {
+            state.pendingPlayIndex = state.currentIndex
+          }
+        })
+      },
 
-      clearPlaylist: () =>
-        set((s) => {
-          s.playlist = []
-          s.currentIndex = 0
-          s.progressMs = 0
-          s.durationMs = 0
-          s.hasPlaybackHistory = false
-          s.lastPlayedSpotifyId = null
-          s.playerState = 'stopped'
-        }),
+      clearPlaylist: () => {
+        get()._player?.stop()
+        set((state) => {
+          state.playlist = []
+          state.currentIndex = 0
+          state.progressMs = 0
+          state.durationMs = 0
+          state.pendingPlayIndex = null
+          state.shuffleHistory = []
+          state.playerState = 'stopped'
+        })
+      },
 
       reorderQueue: (fromIndex, toIndex) =>
-        set((s) => {
+        set((state) => {
           if (
             fromIndex === toIndex ||
             fromIndex < 0 ||
             toIndex < 0 ||
-            fromIndex >= s.playlist.length ||
-            toIndex >= s.playlist.length
+            fromIndex >= state.playlist.length ||
+            toIndex >= state.playlist.length
           ) return
 
-          const [track] = s.playlist.splice(fromIndex, 1)
-          s.playlist.splice(toIndex, 0, track)
+          const [track] = state.playlist.splice(fromIndex, 1)
+          state.playlist.splice(toIndex, 0, track)
 
-          if (s.currentIndex === fromIndex) {
-            s.currentIndex = toIndex
-          } else if (fromIndex < s.currentIndex && toIndex >= s.currentIndex) {
-            s.currentIndex -= 1
-          } else if (fromIndex > s.currentIndex && toIndex <= s.currentIndex) {
-            s.currentIndex += 1
+          if (state.currentIndex === fromIndex) state.currentIndex = toIndex
+          else if (fromIndex < state.currentIndex && toIndex >= state.currentIndex) {
+            state.currentIndex -= 1
+          } else if (fromIndex > state.currentIndex && toIndex <= state.currentIndex) {
+            state.currentIndex += 1
           }
+          if (state.pendingPlayIndex !== null) state.pendingPlayIndex = state.currentIndex
         }),
 
       createSavedPlaylist: (name) => {
         const trimmedName = name.trim()
         if (!trimmedName || get().playlist.length === 0) return false
-
-        set((s) => {
+        set((state) => {
           const now = new Date().toISOString()
-          s.savedPlaylists.push({
+          state.savedPlaylists.push({
             id: crypto.randomUUID(),
             name: trimmedName,
-            tracks: s.playlist.map((track) => ({ ...track })),
+            tracks: state.playlist.map((track) => ({ ...track })),
             createdAt: now,
             updatedAt: now,
           })
@@ -157,180 +227,167 @@ export const usePlayerStore = create<PlayerStore>()(
       },
 
       renameSavedPlaylist: (id, name) =>
-        set((s) => {
+        set((state) => {
+          const playlist = state.savedPlaylists.find((item) => item.id === id)
           const trimmedName = name.trim()
-          const savedPlaylist = s.savedPlaylists.find((item) => item.id === id)
-          if (!savedPlaylist || !trimmedName) return
-          savedPlaylist.name = trimmedName
-          savedPlaylist.updatedAt = new Date().toISOString()
+          if (!playlist || !trimmedName) return
+          playlist.name = trimmedName
+          playlist.updatedAt = new Date().toISOString()
         }),
 
       deleteSavedPlaylist: (id) =>
-        set((s) => {
-          s.savedPlaylists = s.savedPlaylists.filter((item) => item.id !== id)
+        set((state) => {
+          state.savedPlaylists = state.savedPlaylists.filter((item) => item.id !== id)
         }),
 
-      loadSavedPlaylist: (id) =>
-        set((s) => {
-          const savedPlaylist = s.savedPlaylists.find((item) => item.id === id)
-          if (!savedPlaylist) return
-
-          s.playlist = savedPlaylist.tracks.map((track) => ({
+      loadSavedPlaylist: (id) => {
+        const saved = get().savedPlaylists.find((item) => item.id === id)
+        if (!saved) return
+        get()._player?.stop()
+        set((state) => {
+          state.playlist = saved.tracks.map((track) => ({
             ...track,
             id: crypto.randomUUID(),
             addedAt: new Date().toISOString(),
           }))
-          s.currentIndex = 0
-          s.progressMs = 0
-          s.durationMs = s.playlist[0]?.durationMs ?? 0
-          s.hasPlaybackHistory = false
-          s.lastPlayedSpotifyId = null
-          s.pendingPlayIndex = null
-          s.playerState = 'stopped'
-        }),
+          state.currentIndex = 0
+          state.progressMs = 0
+          state.durationMs = state.playlist[0]?.durationMs ?? 0
+          state.pendingPlayIndex = null
+          state.shuffleHistory = []
+          state.playerState = 'stopped'
+        })
+      },
 
       reorderSavedPlaylist: (fromIndex, toIndex) =>
-        set((s) => {
+        set((state) => {
           if (
             fromIndex === toIndex ||
             fromIndex < 0 ||
             toIndex < 0 ||
-            fromIndex >= s.savedPlaylists.length ||
-            toIndex >= s.savedPlaylists.length
+            fromIndex >= state.savedPlaylists.length ||
+            toIndex >= state.savedPlaylists.length
           ) return
-          const [savedPlaylist] = s.savedPlaylists.splice(fromIndex, 1)
-          s.savedPlaylists.splice(toIndex, 0, savedPlaylist)
+          const [playlist] = state.savedPlaylists.splice(fromIndex, 1)
+          state.savedPlaylists.splice(toIndex, 0, playlist)
         }),
 
       reorderSavedPlaylistTrack: (playlistId, fromIndex, toIndex) =>
-        set((s) => {
-          const savedPlaylist = s.savedPlaylists.find((item) => item.id === playlistId)
+        set((state) => {
+          const playlist = state.savedPlaylists.find((item) => item.id === playlistId)
           if (
-            !savedPlaylist ||
+            !playlist ||
             fromIndex === toIndex ||
             fromIndex < 0 ||
             toIndex < 0 ||
-            fromIndex >= savedPlaylist.tracks.length ||
-            toIndex >= savedPlaylist.tracks.length
+            fromIndex >= playlist.tracks.length ||
+            toIndex >= playlist.tracks.length
           ) return
-          const [track] = savedPlaylist.tracks.splice(fromIndex, 1)
-          savedPlaylist.tracks.splice(toIndex, 0, track)
-          savedPlaylist.updatedAt = new Date().toISOString()
+          const [track] = playlist.tracks.splice(fromIndex, 1)
+          playlist.tracks.splice(toIndex, 0, track)
+          playlist.updatedAt = new Date().toISOString()
         }),
 
-      setDeviceId: (id) => set((s) => { s.deviceId = id }),
-      setSDKPlayer: (player) => set((s) => { s._sdkPlayer = player }),
-      setPlayerState: (state) => set((s) => { s.playerState = state }),
-      setProgress: (ms, duration) =>
-        set((s) => {
+      setPlayerState: (playerState) =>
+        set((state) => {
+          state.playerState = playerState
+        }),
+
+      setProgress: (ms, duration, track) =>
+        set((state) => {
+          const current = state.playlist[state.currentIndex]
+          if (track && current?.youtubeId !== track.mediaId) return
+
           const safeDuration = Math.max(0, duration)
-          s.durationMs = safeDuration
-          s.progressMs = Math.max(0, Math.min(ms, safeDuration || ms))
+          state.durationMs = safeDuration
+          state.progressMs = Math.max(0, Math.min(ms, safeDuration || ms))
+          if (!current) return
+          if (safeDuration > 0) current.durationMs = safeDuration
+          if (track?.title && current.title === 'YouTube 영상') current.title = track.title
+          if (track?.artist && current.artist === 'YouTube') current.artist = track.artist
         }),
 
-      playAt: async (index, positionMs = 0) => {
-        const { playlist, deviceId, _sdkPlayer } = get()
-        if (!playlist.length) return
+      openPlayer: () =>
+        set((state) => {
+          state.isPlayerOpen = true
+          state.isPlayerMinimized = false
+        }),
 
-        const safeIndex = Math.max(0, Math.min(index, playlist.length - 1))
-        set((s) => {
-          s.currentIndex = safeIndex
-          s.hasPlaybackHistory = true
-          s.lastPlayedSpotifyId = playlist[safeIndex]?.spotifyId ?? null
-          s.pendingPlayIndex = deviceId && _sdkPlayer ? null : safeIndex
+      minimizePlayer: () =>
+        set((state) => {
+          if (state.isPlayerOpen) state.isPlayerMinimized = true
+        }),
+
+      closePlayer: () => {
+        get()._player?.stop()
+        set((state) => {
+          state.isPlayerOpen = false
+          state.isPlayerMinimized = false
+          state.playerState = 'stopped'
+          state.progressMs = 0
+          state.pendingPlayIndex = null
+          state.shuffleHistory = []
+          state._player = null
         })
+      },
 
-        if (!deviceId || !_sdkPlayer) {
-          useUIStore.getState().requestSpotifySDK()
-          return
+      togglePlay: () => {
+        const { _player, playerState, playlist, currentIndex } = get()
+        if (!playlist.length) return get().openPlayer()
+        if (!_player || playerState === 'stopped' || playerState === 'error') {
+          return get().playAt(currentIndex, get().progressMs)
         }
-
-        const token = await useAuthStore.getState().getValidToken()
-        if (!token) return
-
-        const uris = playlist.map((t) => t.uri)
-        await playTracks(deviceId, uris, token, safeIndex, positionMs)
+        if (playerState === 'playing') _player.pause()
+        else _player.resume()
       },
 
-      togglePlay: async () => {
-        const { _sdkPlayer } = get()
-        if (!_sdkPlayer) return
-        await _sdkPlayer.togglePlay()
+      playPrev: () => {
+        const { playlist, currentIndex } = get()
+        if (!playlist.length) return
+        const previous = (currentIndex - 1 + playlist.length) % playlist.length
+        get().playAt(previous)
       },
 
-      playNext: async () => {
-        const { playlist, currentIndex, isShuffle, _sdkPlayer } = get()
-        if (playlist.length <= 1) {
-          if (_sdkPlayer) {
-            await _sdkPlayer.seek(0)
-          } else if (playlist.length === 1) {
-            await get().playAt(0)
-          }
-          return
-        }
-
-        const next = isShuffle
-          ? Math.floor(Math.random() * playlist.length)
-          : (currentIndex + 1) % playlist.length
-
-        await get().playAt(next)
+      setVolume: (volume) => {
+        const safeVolume = Math.max(0, Math.min(100, volume))
+        set((state) => {
+          state.volume = safeVolume
+        })
+        get()._player?.setVolume(safeVolume)
       },
 
-      playPrev: async () => {
-        const { playlist, currentIndex, _sdkPlayer } = get()
-        if (playlist.length <= 1) {
-          if (_sdkPlayer) {
-            await _sdkPlayer.seek(0)
-          } else if (playlist.length === 1) {
-            await get().playAt(0)
-          }
-          return
-        }
+      toggleRepeat: () =>
+        set((state) => {
+          state.repeatMode =
+            state.repeatMode === 'off'
+              ? 'context'
+              : state.repeatMode === 'context'
+                ? 'track'
+                : 'off'
+        }),
 
-        const prev = (currentIndex - 1 + playlist.length) % playlist.length
-        await get().playAt(prev)
-      },
+      toggleShuffle: () =>
+        set((state) => {
+          state.isShuffle = !state.isShuffle
+          state.shuffleHistory = []
+        }),
 
-      setVolume: async (volume) => {
-        set((s) => { s.volume = volume })
-        const { _sdkPlayer } = get()
-        if (_sdkPlayer) await _sdkPlayer.setVolume(volume / 100)
-      },
-
-      toggleRepeat: async () => {
-        const current = get().repeatMode
-        const next: RepeatMode =
-          current === 'off' ? 'context' : current === 'context' ? 'track' : 'off'
-        set((s) => { s.repeatMode = next })
-        const token = await useAuthStore.getState().getValidToken()
-        if (token) await setRepeatMode(next, token)
-      },
-
-      toggleShuffle: async () => {
-        const next = !get().isShuffle
-        set((s) => { s.isShuffle = next })
-        const token = await useAuthStore.getState().getValidToken()
-        if (token) await setShuffleMode(next, token)
-      },
-
-      seekTo: async (ms) => {
-        const { _sdkPlayer } = get()
-        if (_sdkPlayer) await _sdkPlayer.seek(ms)
+      seekTo: (ms) => {
+        get()._player?.seek(ms)
+        set((state) => {
+          state.progressMs = ms
+        })
       },
     })),
     {
-      name: 'player-store',
-      partialize: (s) => ({
-        playlist: s.playlist,
-        savedPlaylists: s.savedPlaylists,
-        currentIndex: s.currentIndex,
-        volume: s.volume,
-        repeatMode: s.repeatMode,
-        isShuffle: s.isShuffle,
-        hasPlaybackHistory: s.hasPlaybackHistory,
-        lastPlayedSpotifyId: s.lastPlayedSpotifyId,
-        progressMs: s.progressMs,
-        durationMs: s.durationMs,
+      name: 'youtube-player-store',
+      partialize: (state) => ({
+        playlist: state.playlist,
+        savedPlaylists: state.savedPlaylists,
+        currentIndex: state.currentIndex,
+        volume: state.volume,
+        repeatMode: state.repeatMode,
+        isShuffle: state.isShuffle,
       }),
     }
   )

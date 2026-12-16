@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { immer } from 'zustand/middleware/immer'
 import type { CalendarEvent } from '@/types/calendar'
+import { toDateString } from '@/utils/date'
 
 interface CalendarStore {
   events: CalendarEvent[]
@@ -18,7 +19,7 @@ export const useCalendarStore = create<CalendarStore>()(
   persist(
     immer((set) => ({
       events: [],
-      selectedDate: new Date().toISOString().split('T')[0],
+      selectedDate: toDateString(new Date()),
       isCollapsed: false,
       setSelectedDate: (date) =>
         set((state) => {
@@ -42,6 +43,9 @@ export const useCalendarStore = create<CalendarStore>()(
           if (event) Object.assign(event, updates)
         }),
     })),
-    { name: 'calendar-store' }
+    {
+      name: 'calendar-store',
+      partialize: ({ events, selectedDate, isCollapsed }) => ({ events, selectedDate, isCollapsed }),
+    }
   )
 )

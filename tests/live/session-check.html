@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>Sync 세션 확인</title>
+<meta name="referrer" content="no-referrer">
+<style>
+  body{margin:8vh auto;max-width:630px;padding:20px;background:#f6f8f5;color:#202d24;font:16px/1.7 system-ui,sans-serif}
+  main{padding:30px;background:white;border:1px solid #d7e1d3;border-radius:18px}
+  h1{font-size:23px;margin:0 0 16px} p{margin:10px 0}
+  #result{font-weight:700;color:#396627;background:#eef6e6;border-radius:9px;padding:12px}
+  small{color:#536753} ol{padding-left:24px}
+</style>
+<main>
+<h1>Sync · Google 로그인 확인</h1>
+<p id="result" role="status">현재 로그인 상태를 확인하고 있습니다.</p>
+<p>이 확인 탭을 열어 두고, 처음 로그인한 <b>기존 Sync 탭</b>에서 아래 순서대로 진행해 주세요.</p>
+<ol>
+<li>새로고침 후 상단에 내 이름이 그대로 보이는지 확인합니다.</li>
+<li>이름을 눌러 로그아웃한 후 로그인 버튼이 나타나면 잠시 기다립니다.</li>
+<li>Google로 같은 계정에 다시 로그인하고 이 확인 탭으로 돌아옵니다.</li>
+</ol>
+<small>이 탭은 로그인 상태만 읽습니다. 계정 ID는 이 탭의 메모리에서만 비교하며 화면과 파일에 남기지 않습니다. 탭을 새로고침하면 이전 기록이 사라집니다.</small>
+</main>
+<script type="module">
+  const result = document.querySelector('#result')
+  let firstId
+  let signedOut = false
+  let finished = false
+  function display(text) {
+    result.textContent = text
+    document.title = 'Sync 세션 확인 · ' + text
+  }
+  async function check() {
+    if (finished || location.origin !== 'http://127.0.0.1:5173') return
+    const response = await fetch('/api/me', { cache: 'no-store', redirect: 'error' })
+    if (response.status === 401) {
+      if (!firstId) return display('로그인한 Chrome과 같은 프로필에서 이 페이지를 열어 주세요.')
+      signedOut = true
+      return display('로그아웃 확인 (401) · 같은 계정으로 다시 로그인해 주세요.')
+    }
+    if (!response.ok) throw new Error()
+    const { id } = await response.json()
+    if (!id) throw new Error()
+    if (!firstId) {
+      firstId = id
+      return display('첫 로그인 확인 (200) · 기존 Sync 탭에서 진행해 주세요.')
+    }
+    if (firstId !== id) return display('처음 로그인한 계정과 ID가 다릅니다.')
+    if (!signedOut) return display('로그인 유지 확인 (200) · 로그아웃 후 다시 로그인해 주세요.')
+    finished = true
+    firstId = undefined
+    display('동일 ID 확인 (200 → 401 → 200)')
+    channel.close()
+  }
+  let queue = Promise.resolve()
+  function refresh() {
+    queue = queue.then(check).catch(() => display('세션 조회 실패 · 이 탭을 다시 선택해 주세요.'))
+  }
+  const channel = new BroadcastChannel('sync-session')
+  channel.onmessage = refresh
+  window.addEventListener('focus', refresh)
+  refresh()
+</script>
+</html>
