@@ -16,10 +16,15 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "test:session": "playwright test --config playwright.session.config.ts",
+    "test:offline": "playwright test --config playwright.offline.config.ts",
+    "test:sync-latency": "playwright test --config playwright.performance.config.ts",
+    "test:agenda-performance": "npm run build && playwright test --config playwright.agenda-performance.config.ts",
     "test:e2e:ui": "playwright test --ui",
     "test:all": "npm run test && npm run test:e2e"
   },
   "dependencies": {
+    "@stomp/stompjs": "^7.5.0",
     "@tailwindcss/vite": "^4.3.0",
     "immer": "^11.1.8",
     "react": "^19.2.6",

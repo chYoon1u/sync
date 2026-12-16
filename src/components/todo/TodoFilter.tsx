@@ -1,6 +1,6 @@
 import { useTodoStore } from '@/store/useTodoStore'
 import type { FilterStatus } from '@/types/todo'
-import { localDateKey } from '@/utils/todo'
+import { useVisibleTodos } from './useVisibleTodos'
 
 const FILTERS: { value: FilterStatus; label: string }[] = [
   { value: 'today', label: 'Today' },
@@ -8,8 +8,8 @@ const FILTERS: { value: FilterStatus; label: string }[] = [
 ]
 
 export function TodoFilter() {
-  const { todos, filter, setFilter } = useTodoStore()
-  const today = localDateKey()
+  const { filter, setFilter, today } = useTodoStore()
+  const { visible: todos } = useVisibleTodos()
   const grouped: Record<FilterStatus, typeof todos> = {
     today: todos.filter((todo) => todo.dueDate === today),
     allDates: todos,

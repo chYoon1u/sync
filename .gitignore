@@ -6,6 +6,8 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
+.env
+.env*
 
 node_modules
 dist
@@ -35,3 +37,27 @@ docs/report/e2e-results
 # Local profiling experiments
 src/experiments/
 tests/component/player/PlayerStateExperiment.test.tsx
+
+# 대학 과제 및 강의자료
+/소아키/
+
+# 임시 파일
+/tmp/
+__pycache__/
+*.pyc
+
+# 과제 보고서 생성 및 검수 자료
+/docs/report/Sync_Project_Proposal.docx
+/docs/report/_qa_sync_proposal/
+/scripts/build_project_proposal.py
+/scripts/rewrite_project_proposal.py
+
+# 과제용 검증 산출물
+/docs/*
+/docs/report/TASK-*.json
+/docs/report/TASK-*.png
+/docs/report/TASK-*.svg
+/docs/report/screenshots/
+
+# 환경 변수 예시 파일은 포함
+!.env.example

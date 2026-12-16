@@ -1,8 +1,8 @@
 import { useMemo } from 'react'
 import { buildCalendarGrid } from '@/utils/date'
 import { CalendarDay } from './CalendarDay'
-import { useTodoStore } from '@/store/useTodoStore'
-import type { Todo } from '@/types/todo'
+import { useAgendaStore } from '@/store/useAgendaStore'
+import { emptyDay, useDayGroups } from './useDayGroups'
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'] as const
 
@@ -14,19 +14,10 @@ interface Props {
 }
 
 export function CalendarGrid({ year, month, selectedDate, onSelectDate }: Props) {
-  const todos = useTodoStore((state) => state.todos)
+  const days = useDayGroups()
+  const calendars = useAgendaStore((state) => state.calendars)
+  const names = useMemo(() => new Map(calendars.map((c) => [c.id, c.name])), [calendars])
   const cells = useMemo(() => buildCalendarGrid(year, month), [year, month])
-
-  const todosByDate = useMemo(() => {
-    const map = new Map<string, Todo[]>()
-    for (const todo of todos) {
-      if (!todo.dueDate) continue
-      const dateTodos = map.get(todo.dueDate) ?? []
-      dateTodos.push(todo)
-      map.set(todo.dueDate, dateTodos)
-    }
-    return map
-  }, [todos])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -55,7 +46,8 @@ export function CalendarGrid({ year, month, selectedDate, onSelectDate }: Props)
             day={cell.day}
             isCurrentMonth={cell.isCurrentMonth}
             isSelected={cell.dateStr === selectedDate}
-            todos={todosByDate.get(cell.dateStr) ?? []}
+            group={days.get(cell.dateStr) ?? emptyDay}
+            calendarNames={names}
             onClick={onSelectDate}
           />
         ))}

@@ -3,7 +3,7 @@ import { useTimeTrackerStore } from '@/store/useTimeTrackerStore'
 import { addDays, localDateKey } from '@/utils/todo'
 
 const START_HOUR = 6
-const HOURS = 23
+const HOURS = 24
 const SLOTS_PER_HOUR = 6
 const SLOT_MINUTES = 10
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일']

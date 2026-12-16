@@ -1,49 +1,108 @@
-import { describe, it, expect } from 'vitest'
-import { spotifyTrackToPlaylistTrack } from '@/types/player'
-import type { SpotifyTrack } from '@/types/spotify'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  createYouTubeTrack,
+  extractYouTubeVideoId,
+  parseYouTubeDuration,
+  searchYouTubeVideos,
+  youtubeThumbnail,
+} from '@/services/youtube'
 
-const mockTrack: SpotifyTrack = {
-  id: 'abc123',
-  name: 'Test Song',
-  uri: 'spotify:track:abc123',
-  artists: [
-    { id: '1', name: 'Artist A', uri: '' },
-    { id: '2', name: 'Artist B', uri: '' },
-  ],
-  album: {
-    id: 'alb1',
-    name: 'Test Album',
-    uri: '',
-    images: [{ url: 'https://example.com/img.jpg', height: 640, width: 640 }],
-  },
-  duration_ms: 210000,
-  preview_url: null,
-  explicit: false,
-}
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+})
 
-describe('spotifyTrackToPlaylistTrack', () => {
-  it('기본 필드 변환', () => {
-    const result = spotifyTrackToPlaylistTrack(mockTrack)
-    expect(result.spotifyId).toBe('abc123')
-    expect(result.uri).toBe('spotify:track:abc123')
-    expect(result.title).toBe('Test Song')
-    expect(result.durationMs).toBe(210000)
+describe('extractYouTubeVideoId', () => {
+  it.each([
+    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'dQw4w9WgXcQ'],
+    ['https://youtu.be/dQw4w9WgXcQ?t=20', 'dQw4w9WgXcQ'],
+    ['https://music.youtube.com/watch?v=dQw4w9WgXcQ', 'dQw4w9WgXcQ'],
+    ['https://www.youtube.com/shorts/dQw4w9WgXcQ', 'dQw4w9WgXcQ'],
+    ['https://www.youtube.com/embed/dQw4w9WgXcQ', 'dQw4w9WgXcQ'],
+    ['dQw4w9WgXcQ', 'dQw4w9WgXcQ'],
+  ])('%s에서 영상 ID를 추출한다', (input, expected) => {
+    expect(extractYouTubeVideoId(input)).toBe(expected)
   })
 
-  it('아티스트 여러 명 — 쉼표로 합산', () => {
-    const result = spotifyTrackToPlaylistTrack(mockTrack)
-    expect(result.artist).toBe('Artist A, Artist B')
+  it('YouTube URL이 아니면 null을 반환한다', () => {
+    expect(extractYouTubeVideoId('https://example.com/video')).toBeNull()
+  })
+})
+
+describe('createYouTubeTrack', () => {
+  it('재생 목록 트랙을 생성한다', () => {
+    expect(
+      createYouTubeTrack('https://youtu.be/dQw4w9WgXcQ', 'Test Song', 'Test Artist')
+    ).toEqual({
+      youtubeId: 'dQw4w9WgXcQ',
+      youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      title: 'Test Song',
+      artist: 'Test Artist',
+      thumbnail: youtubeThumbnail('dQw4w9WgXcQ'),
+      durationMs: 0,
+    })
+  })
+})
+
+describe('parseYouTubeDuration', () => {
+  it.each([
+    ['PT3M15S', 195000],
+    ['PT1H2M3S', 3723000],
+    ['PT45S', 45000],
+  ])('%s를 ms로 변환한다', (input, expected) => {
+    expect(parseYouTubeDuration(input)).toBe(expected)
+  })
+})
+
+describe('searchYouTubeVideos', () => {
+  it('YouTube 검색 결과를 재생 가능한 트랙 정보로 변환한다', async () => {
+    vi.stubEnv('VITE_YOUTUBE_API_KEY', 'test-key')
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          items: [
+            {
+              id: { videoId: 'dQw4w9WgXcQ' },
+              snippet: {
+                title: 'Test Song',
+                channelTitle: 'Test Channel',
+                thumbnails: { high: { url: 'https://example.com/thumb.jpg' } },
+              },
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          items: [
+            {
+              id: 'dQw4w9WgXcQ',
+              contentDetails: { duration: 'PT3M15S' },
+            },
+          ],
+        }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(searchYouTubeVideos('test song')).resolves.toEqual([
+      {
+        youtubeId: 'dQw4w9WgXcQ',
+        youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        title: 'Test Song',
+        artist: 'Test Channel',
+        thumbnail: 'https://example.com/thumb.jpg',
+        durationMs: 195000,
+      },
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[0][0]).toContain('q=test+song')
   })
 
-  it('앨범 정보 추출', () => {
-    const result = spotifyTrackToPlaylistTrack(mockTrack)
-    expect(result.albumName).toBe('Test Album')
-    expect(result.albumArt).toBe('https://example.com/img.jpg')
-  })
-
-  it('앨범 이미지 없으면 빈 문자열', () => {
-    const noImage = { ...mockTrack, album: { ...mockTrack.album, images: [] } }
-    const result = spotifyTrackToPlaylistTrack(noImage)
-    expect(result.albumArt).toBe('')
+  it('API 키가 없으면 명확한 오류를 반환한다', async () => {
+    vi.stubEnv('VITE_YOUTUBE_API_KEY', '')
+    await expect(searchYouTubeVideos('test')).rejects.toThrow('VITE_YOUTUBE_API_KEY')
   })
 })

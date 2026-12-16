@@ -123,8 +123,8 @@ export function PlaylistPanel() {
                       {isPlaying ? '▶' : index + 1}
                     </span>
                     <img
-                      src={track.albumArt}
-                      alt={track.albumName}
+                      src={track.thumbnail}
+                      alt=""
                       className="h-8 w-8 rounded-md bg-zinc-200 object-cover dark:bg-zinc-700"
                     />
                     <div className="min-w-0 flex-1">
@@ -205,8 +205,8 @@ export function PlaylistPanel() {
               >
                 <span className="w-4 text-center text-xs text-zinc-400">{index + 1}</span>
                 <img
-                  src={track.albumArt}
-                  alt={track.albumName}
+                  src={track.thumbnail}
+                  alt=""
                   className="h-8 w-8 rounded-md bg-zinc-200 object-cover dark:bg-zinc-700"
                 />
                 <div className="min-w-0 flex-1">

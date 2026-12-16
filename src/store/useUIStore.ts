@@ -6,12 +6,10 @@ interface UIStore {
   isDarkMode: boolean
   accentColor: AccentColor
   customAccent: string
-  isSpotifySDKRequested: boolean
   setDarkMode: (enabled: boolean) => void
   toggleDarkMode: () => void
   setAccentColor: (color: AccentColor) => void
   setCustomAccent: (color: string) => void
-  requestSpotifySDK: () => void
   setActiveTab: (tab: AppTab) => void
 }
 
@@ -25,13 +23,11 @@ export const useUIStore = create<UIStore>()(
       isDarkMode: false,
       accentColor: 'lime',
       customAccent: '#839b51',
-      isSpotifySDKRequested: false,
       setDarkMode: (enabled) => set({ isDarkMode: enabled }),
       toggleDarkMode: () => set((state) => ({ isDarkMode: !state.isDarkMode })),
       setAccentColor: (accentColor) => set({ accentColor }),
       setCustomAccent: (customAccent) =>
         set({ customAccent, accentColor: 'custom' }),
-      requestSpotifySDK: () => set({ isSpotifySDKRequested: true }),
       setActiveTab: (activeTab) => set({ activeTab }),
     }),
     {
